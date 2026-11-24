@@ -13,6 +13,7 @@
 - タイトル・アーティストにマウスを合わせると、もう片方の言語の表記を表示
 - マウスを合わせた難易度のステータスとクリア率を表示
 - 譜面の検索欄に、タイトル・アーティストなどの項目で検索するボタンを表示
+- プロフィールに、Pending・Graveyard の GD の譜面も表示
 - プロフィールの GD 欄で、そのユーザーの難易度に印を付ける
 
 今後のアップデートで、さらに機能を追加する予定です
@@ -32,6 +33,7 @@ Install [Tampermonkey](https://www.tampermonkey.net/), then press the button abo
 - Hover the title or artist to see the other language
 - Show the stats and success rate of the difficulty you hover
 - Search beatmaps by title, artist and more with buttons in the search box
+- Show pending and graveyard guest beatmaps on profiles
 - Mark the user's own difficulties in guest beatmaps on profiles
 
 More features are planned for future updates

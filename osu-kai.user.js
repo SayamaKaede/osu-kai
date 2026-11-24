@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         osu! Kai
 // @namespace    https://github.com/SayamaKaede
-// @version      0.0.4
+// @version      0.0.5
 // @description  osu! の Web サイトで、かゆいところに手が届く Tampermonkey 専用のスクリプト。左下の「Kai」からオプションを開く
 // @author       SayamaKaede
 // @homepageURL  https://github.com/SayamaKaede/osu-kai
@@ -59,7 +59,7 @@
             searchPage: '譜面の検索',
             searchFeature: '検索欄に項目のボタンを表示',
             profilePage: 'プロフィール',
-            guestFeature: 'GD 欄で、そのユーザーの難易度に印を付ける',
+            guestFeature: 'GD 欄で、そのユーザーの難易度をハイライト',
             guestMissing: (reason) => `GD の難易度を取得できません: ${reason}`,
             guestMoreFeature: 'Pending・Graveyard の GD の譜面も表示',
             guestPending: 'ゲスト難易度のPendingビートマップ',
@@ -107,7 +107,7 @@
             searchPage: 'Beatmap search',
             searchFeature: 'Show field buttons in the search box',
             profilePage: 'Profile',
-            guestFeature: "Mark the user's own difficulties in guest beatmaps",
+            guestFeature: "Highlight the user's own difficulties in guest beatmaps",
             guestMissing: (reason) => `Guest difficulties unavailable: ${reason}`,
             guestMoreFeature: 'Show pending and graveyard guest beatmaps too',
             guestPending: 'Pending Guest Beatmaps',

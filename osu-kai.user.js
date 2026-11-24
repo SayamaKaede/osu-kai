@@ -58,6 +58,9 @@
             previewFeature: 'マウスを合わせた難易度のステータスとクリア率を表示',
             searchPage: '譜面の検索',
             searchFeature: '検索欄に項目のボタンを表示',
+            profilePage: 'プロフィール',
+            guestFeature: 'GD 欄で、そのユーザーの難易度に印を付ける',
+            guestMissing: (reason) => `GD の難易度を取得できません: ${reason}`,
             searchIn: '検索する項目',
             back: '戻る',
             close: '閉じる',
@@ -96,6 +99,9 @@
             previewFeature: 'Show the stats and success rate of the difficulty you hover',
             searchPage: 'Beatmap search',
             searchFeature: 'Show field buttons in the search box',
+            profilePage: 'Profile',
+            guestFeature: "Mark the user's own difficulties in guest beatmaps",
+            guestMissing: (reason) => `Guest difficulties unavailable: ${reason}`,
             searchIn: 'Search in',
             back: 'Back',
             close: 'Close',
@@ -134,7 +140,7 @@
 
     const DATE_FORMATS = ['yyyy/mm/dd', 'mm/dd/yyyy', 'dd/mm/yyyy', 'yyyy-mm-dd'];
 
-    const DEFAULT_OPTIONS = { dateFormat: DATE_FORMATS[0], friends: true, playcount: true, alternate: true, preview: true, search: true };
+    const DEFAULT_OPTIONS = { dateFormat: DATE_FORMATS[0], friends: true, playcount: true, alternate: true, preview: true, search: true, guest: true };
 
     function options() {
         return { ...DEFAULT_OPTIONS, ...store.get(KEY.options, {}) };
@@ -343,6 +349,8 @@
 .kai-scope--line .kai-scope__header { color: hsl(var(--hsl-c1)); margin-right: 4px; }
 .kai-scope--quick { order: 1; flex-basis: 100%; margin-top: 12px; font-size: 14px; }
 .kai-scope--sticky { margin: 4px 0 8px; }
+.beatmapset-panel__beatmap-dot.kai-gd { margin: 0 3px; outline: 1px solid hsl(var(--hsl-c1)); outline-offset: 1px; }
+.beatmaps-popup-item.kai-gd { background: hsla(var(--hsl-c1), .1); border-radius: 4px; }
 `;
 
     function ensureStyle() {
@@ -1043,6 +1051,99 @@
         for (const host of document.querySelectorAll('.kai-scope-host')) host.classList.remove('kai-scope-host');
     }
 
+    let profileOwner = null;
+
+    function profileUserId() {
+        const root = document.querySelector('.js-react[data-react="profile-page"]');
+
+        if (!root) throw new Trouble(words().missing('[data-react="profile-page"]'));
+
+        if (profileOwner?.root !== root) {
+            const id = JSON.parse(root.dataset.initialData ?? 'null')?.user?.id;
+
+            if (typeof id !== 'number') throw new Trouble(words().missing('data-initial-data .user.id'));
+            profileOwner = { root, id };
+        }
+
+        return profileOwner.id;
+    }
+
+    function reactFiber(element) {
+        const key = Object.keys(element).find((name) => name.startsWith('__reactFiber$'));
+
+        return key ? element[key] : null;
+    }
+
+    function reactProp(element, name, depth) {
+        for (let fiber = reactFiber(element), i = 0; fiber && i < depth; fiber = fiber.return, i++) {
+            const value = fiber.memoizedProps?.[name];
+
+            if (value != null) return value;
+        }
+
+        throw new Trouble(words().missing(`props.${name}`));
+    }
+
+    function isGuestList(list) {
+        for (let fiber = reactFiber(list).child; fiber; fiber = fiber.sibling) {
+            if (fiber.memoizedProps?.data === 'guestBeatmapsets') return true;
+        }
+
+        return false;
+    }
+
+    function markGuest() {
+        if (!options().guest || !location.pathname.startsWith('/users/')) return;
+
+        const lists = document.querySelectorAll('.page-extra__beatmapsets');
+
+        if (lists.length === 0) return;
+
+        const heading = lists[0].closest('.page-extra')?.querySelector('h2, h3');
+
+        try {
+            const owner = profileUserId();
+            const marks = [];
+            const ours = [...lists].filter((list) => reactFiber(list));
+
+            if (ours.length === 0) throw new Trouble(words().missing('.page-extra__beatmapsets __reactFiber'));
+
+            for (const list of ours) {
+                if (!isGuestList(list)) continue;
+
+                for (const dot of list.querySelectorAll('.beatmapset-panel__beatmap-dot')) {
+                    marks.push([dot, reactProp(dot, 'beatmap', 3).user_id === owner]);
+                }
+            }
+
+            for (const popup of document.querySelectorAll('.beatmaps-popup')) {
+                if (!reactFiber(popup)) continue;
+
+                const list = reactProp(popup, 'parent', 8).closest?.('.page-extra__beatmapsets');
+                const guest = list != null && isGuestList(list);
+
+                for (const item of popup.querySelectorAll('.beatmaps-popup-item')) {
+                    marks.push([item, guest && reactProp(item, 'beatmap', 3).user_id === owner]);
+                }
+            }
+
+            ensureStyle();
+            for (const [element, on] of marks) element.classList.toggle('kai-gd', on);
+            if (heading?.dataset.kaiGuest) {
+                heading.removeAttribute('title');
+                delete heading.dataset.kaiGuest;
+            }
+        } catch (trouble) {
+            if (!heading) throw trouble;
+            heading.title = words().guestMissing(trouble.message ?? String(trouble));
+            heading.dataset.kaiGuest = '1';
+        }
+    }
+
+    function unmarkGuest() {
+        for (const element of document.querySelectorAll('.kai-gd')) element.classList.remove('kai-gd');
+    }
+
     let scopeQueued = false;
 
     new MutationObserver(() => {
@@ -1051,6 +1152,7 @@
         requestAnimationFrame(() => {
             scopeQueued = false;
             placeScopes();
+            markGuest();
         });
     }).observe(document.documentElement, { childList: true, subtree: true });
 
@@ -1244,6 +1346,8 @@
             box(toggle('playcount', w.playcountFeature), toggle('alternate', w.alternateFeature), toggle('preview', w.previewFeature)),
             section(w.searchPage),
             box(toggle('search', w.searchFeature)),
+            section(w.profilePage),
+            box(toggle('guest', w.guestFeature)),
         );
 
         const datePage = () => {
@@ -1503,6 +1607,11 @@
             else removeScopes();
             return;
         }
+        if (key === 'guest') {
+            if (on) markGuest();
+            else unmarkGuest();
+            return;
+        }
         if (key === 'preview') {
             paintStats(on ? pickerHover : null);
             return;
@@ -1536,6 +1645,7 @@
         stopFriends();
         stopPlaycount();
         removeScopes();
+        unmarkGuest();
         document.querySelector('.kai-options-button')?.remove();
         closeOptions?.();
         pickerHover = null;

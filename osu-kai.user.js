@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         osu! Kai
 // @namespace    https://github.com/SayamaKaede
-// @version      0.0.3
-// @description  フレンドページで相互・片思いの絞り込みと前回からの変化を表示し、譜面ページで自分のプレイ回数とタイトル・アーティストの別の表記を表示する。左下の「Kai」からオプションを開く
+// @version      0.0.4
+// @description  osu! の Web サイトで、かゆいところに手が届く Tampermonkey 専用のスクリプト。左下の「Kai」からオプションを開く
 // @author       SayamaKaede
 // @homepageURL  https://github.com/SayamaKaede/osu-kai
 // @updateURL    https://raw.githubusercontent.com/SayamaKaede/osu-kai/main/osu-kai.user.js
@@ -46,6 +46,7 @@
             playcount: '自分のプレイ回数',
             playcountMissing: (reason) => `自分のプレイ回数を取得できません: ${reason}`,
             alternateMissing: (reason) => `別の表記を取得できません: ${reason}`,
+            previewMissing: (reason) => `難易度の数値を取得できません: ${reason}`,
             search: '名前で検索',
             options: 'osu! Kai のオプション',
             dateFormat: '日付の形式',
@@ -54,6 +55,7 @@
             beatmapPage: '譜面ページ',
             playcountFeature: '自分のプレイ回数を表示',
             alternateFeature: 'タイトル・アーティストのもう片方の言語をマウスを合わせて表示',
+            previewFeature: 'マウスを合わせた難易度のステータスとクリア率を表示',
             searchPage: '譜面の検索',
             searchFeature: '検索欄に項目のボタンを表示',
             searchIn: '検索する項目',
@@ -82,6 +84,7 @@
             playcount: 'Personal Plays',
             playcountMissing: (reason) => `Personal Plays unavailable: ${reason}`,
             alternateMissing: (reason) => `Alternate spelling unavailable: ${reason}`,
+            previewMissing: (reason) => `Difficulty stats unavailable: ${reason}`,
             search: 'Search by name',
             options: 'osu! Kai options',
             dateFormat: 'Date format',
@@ -90,6 +93,7 @@
             beatmapPage: 'Beatmap page',
             playcountFeature: 'Show Personal Plays',
             alternateFeature: 'Show title and artist in the other language on hover',
+            previewFeature: 'Show the stats and success rate of the difficulty you hover',
             searchPage: 'Beatmap search',
             searchFeature: 'Show field buttons in the search box',
             searchIn: 'Search in',
@@ -130,7 +134,7 @@
 
     const DATE_FORMATS = ['yyyy/mm/dd', 'mm/dd/yyyy', 'dd/mm/yyyy', 'yyyy-mm-dd'];
 
-    const DEFAULT_OPTIONS = { dateFormat: DATE_FORMATS[0], friends: true, playcount: true, alternate: true, search: true };
+    const DEFAULT_OPTIONS = { dateFormat: DATE_FORMATS[0], friends: true, playcount: true, alternate: true, preview: true, search: true };
 
     function options() {
         return { ...DEFAULT_OPTIONS, ...store.get(KEY.options, {}) };
@@ -633,7 +637,7 @@
     }
 
     let playcountObserver = null;
-    let playcountHover = null;
+    let pickerHover = null;
     let playcountPaint = null;
 
     function readPlaycounts() {
@@ -650,9 +654,13 @@
         return new Map(beatmaps.map((beatmap) => [beatmap.id, beatmap.current_user_playcount ?? 0]));
     }
 
-    function pickerBeatmapId(link) {
-        const found = link?.getAttribute('href')?.match(/#\w+\/(\d+)/);
-        return found ? Number(found[1]) : null;
+    function pickerTarget(href) {
+        const found = href?.match(/#(\w+)\/(\d+)/);
+        return found ? { mode: found[1], id: Number(found[2]) } : null;
+    }
+
+    function activePickerHref() {
+        return document.querySelector('.beatmapset-beatmap-picker__beatmap--active')?.getAttribute('href') ?? null;
     }
 
     async function runPlaycount() {
@@ -690,8 +698,7 @@
         }
 
         const paint = () => {
-            const active = document.querySelector('.beatmapset-beatmap-picker__beatmap--active');
-            const id = playcountHover ?? pickerBeatmapId(active);
+            const id = pickerTarget(pickerHover ?? activePickerHref())?.id ?? null;
             const count = id == null ? null : counts.get(id);
             const label = count == null ? '-' : count.toLocaleString();
 
@@ -713,14 +720,183 @@
         });
     }
 
-    document.addEventListener('mouseover', (event) => {
-        const link = event.target.closest?.('.beatmapset-beatmap-picker__beatmap');
-        const id = link ? pickerBeatmapId(link) : null;
+    const STAT_ROWS = { cs: 'cs', 'cs-mania': 'cs', drain: 'drain', accuracy: 'accuracy', ar: 'ar', stars: 'difficulty_rating' };
+    const BASIC_STATS = ['total_length', 'bpm', 'count_circles', 'count_sliders'];
 
-        if (id === playcountHover) return;
-        playcountHover = id;
+    function formatDuration(seconds) {
+        const two = (part) => String(part).padStart(2, '0');
+        const hours = Math.floor(seconds / 3600);
+        const minutes = Math.floor(seconds / 60) % 60;
+
+        return hours > 0 ? `${hours}:${two(minutes)}:${two(seconds % 60)}` : `${minutes}:${two(seconds % 60)}`;
+    }
+
+    function formatStars(rating) {
+        const floored = Number(`${Math.floor(Number(`${rating}e2`))}e-2`);
+        return floored.toLocaleString(page.currentLocale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function paintStats(href = pickerHover) {
+        const stats = document.querySelector('.beatmapset-stats');
+        const target = pickerTarget(href ?? activePickerHref());
+
+        if (!stats || !target) return;
+
+        const set = readBeatmapset();
+        const beatmap = [...(set.beatmaps ?? []), ...(set.converts ?? [])]
+            .find((item) => item.id === target.id && item.mode === target.mode);
+
+        if (!beatmap) throw new Trouble(words().missing(`#json-beatmapset ${target.mode}/${target.id}`));
+
+        const value = (key) => {
+            if (typeof beatmap[key] !== 'number') throw new Trouble(words().missing(`#json-beatmapset .${key}`));
+            return beatmap[key];
+        };
+
+        const textOf = (element) => {
+            const node = element?.firstChild;
+            if (node?.nodeType !== Node.TEXT_NODE || node.nextSibling) throw new Trouble(words().missing('.beatmapset-stats'));
+            return node;
+        };
+
+        const number = (raw) => page.defaultNumberFormatter.format(raw);
+        const texts = [];
+        const styles = [];
+
+        const basic = new Map();
+
+        for (const entry of stats.querySelectorAll('.beatmap-basic-stats__entry')) {
+            const icon = entry.querySelector('.beatmap-basic-stats__entry-icon')?.style.backgroundImage ?? '';
+            const key = icon.match(/\/beatmapset-page\/(\w+)\.svg/)?.[1];
+
+            if (BASIC_STATS.includes(key)) basic.set(key, entry.querySelector(':scope > span'));
+        }
+
+        for (const key of BASIC_STATS) {
+            if (!basic.has(key)) throw new Trouble(words().missing(`.beatmap-basic-stats__entry (${key})`));
+
+            const raw = value(key);
+            let text = number(raw);
+
+            if (key === 'total_length') text = formatDuration(raw);
+            else if (key === 'bpm' && raw > 1000) text = '∞';
+
+            texts.push([textOf(basic.get(key)), text]);
+        }
+
+        for (const row of stats.querySelectorAll('.beatmap-stats-table tr')) {
+            const bar = row.querySelector('.bar--beatmap-stats');
+            const prefix = 'bar--beatmap-stats-';
+            const label = [...(bar?.classList ?? [])].find((name) => name.startsWith(prefix))?.slice(prefix.length);
+            const key = STAT_ROWS[label];
+
+            if (!key) throw new Trouble(words().missing(`.beatmap-stats-table .${prefix}${label ?? '*'}`));
+
+            const raw = value(key);
+            texts.push([textOf(row.querySelector('.beatmap-stats-table__value')), key === 'difficulty_rating' ? formatStars(raw) : number(raw)]);
+            styles.push([bar, '--fill', `${Math.min(Math.max(raw / 10, 0), 1) * 100}%`]);
+        }
+
+        const spinner = document.getElementById('beatmap-basic-stats__entry--spinner-count')?.querySelector(':scope > span')?.firstChild;
+
+        if (spinner?.nodeType === Node.TEXT_NODE && !spinner.nextSibling && typeof beatmap.count_spinners === 'number') {
+            texts.push([spinner, number(beatmap.count_spinners)]);
+        }
+
+        const success = document.querySelector('.beatmap-success-rate');
+
+        if (success) {
+            const plays = value('playcount');
+            const passes = value('passcount');
+            const rate = passes / Math.max(1, plays);
+            const percent = rate.toLocaleString(page.currentLocale, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+            const empty = success.querySelector('.beatmap-success-rate__empty');
+
+            if (empty) {
+                texts.push([textOf(empty), plays === 0 ? page.Lang.get('beatmapsets.show.info.no_scores') : `${percent} (${playsText(plays, passes)})`]);
+            } else {
+                const parts = success.querySelector('.beatmap-success-rate__count-text')?.childNodes ?? [];
+                const bar = success.querySelector('.bar--beatmap-success-rate');
+
+                if (parts.length !== 5 || [...parts].some((node) => node.nodeType !== Node.TEXT_NODE) || !bar) {
+                    throw new Trouble(words().missing('.beatmap-success-rate__count-text'));
+                }
+
+                texts.push([parts[0], percent], [parts[3], playsText(plays, passes)]);
+                styles.push([bar, '--fill', `${Math.min(Math.max(rate, 0), 1) * 100}%`]);
+
+                const times = beatmap.failtimes;
+                const columns = success.querySelectorAll('.stacked-bar-chart--beatmap-fail-rate .stacked-bar-chart__col');
+
+                if (!Array.isArray(times?.exit) || !Array.isArray(times?.fail) || times.exit.length !== times.fail.length) {
+                    throw new Trouble(words().missing('#json-beatmapset .failtimes'));
+                }
+
+                if (columns.length !== times.exit.length) throw new Trouble(words().missing('.stacked-bar-chart__col'));
+
+                const pairs = times.exit.map((exit, index) => [exit, times.fail[index]]);
+                const highest = Math.max(1, ...pairs.map(([exit, fail]) => exit + fail));
+
+                columns.forEach((column, index) => {
+                    pairs[index].forEach((count, part) => {
+                        const entry = column.querySelector(`.stacked-bar-chart__entry--${part}`);
+
+                        if (!entry) throw new Trouble(words().missing(`.stacked-bar-chart__entry--${part}`));
+
+                        styles.push([entry, 'height', `${100 * count / highest}%`]);
+                    });
+                });
+            }
+        }
+
+        for (const [node, text] of texts) {
+            if (node.nodeValue !== text) node.nodeValue = text;
+        }
+
+        for (const [element, property, setting] of styles) {
+            if (element.style.getPropertyValue(property) !== setting) element.style.setProperty(property, setting);
+        }
+    }
+
+    function playsText(plays, passes) {
+        const key = 'beatmapsets.show.info.success_rate_plays';
+
+        for (const locale of [page.currentLocale, page.fallbackLocale]) {
+            const text = page.Lang.choice(key, plays, {
+                count_delimited: plays.toLocaleString(locale),
+                passes: page.defaultNumberFormatter.format(passes),
+            }, locale);
+
+            if (text) return text;
+        }
+
+        throw new Trouble(words().missing(key));
+    }
+
+    function hoverPicker(link) {
+        const href = link?.getAttribute('href') ?? null;
+
+        if (href === pickerHover) return;
+        pickerHover = href;
         playcountPaint?.();
-    });
+
+        if (!options().preview) return;
+
+        try {
+            paintStats();
+        } catch (trouble) {
+            if (!link) throw trouble;
+            link.title = words().previewMissing(trouble.message ?? String(trouble));
+        }
+    }
+
+    document.addEventListener('mouseover', (event) => {
+        hoverPicker(event.target.closest?.('.beatmapset-beatmap-picker__beatmap'));
+    }, true);
+
+    document.addEventListener('mouseout', (event) => {
+        if (!event.relatedTarget) hoverPicker(null);
+    }, true);
 
     const ALTERNATE_FIELDS = [
         ['.beatmapset-header__details-text--title > a', 'title', 'title_unicode'],
@@ -1065,7 +1241,7 @@
             section(w.friendsPage),
             box(toggle('friends', w.friendsFeature), dateRow),
             section(w.beatmapPage),
-            box(toggle('playcount', w.playcountFeature), toggle('alternate', w.alternateFeature)),
+            box(toggle('playcount', w.playcountFeature), toggle('alternate', w.alternateFeature), toggle('preview', w.previewFeature)),
             section(w.searchPage),
             box(toggle('search', w.searchFeature)),
         );
@@ -1316,7 +1492,6 @@
         document.querySelector('.kai-playcount')?.remove();
         playcountObserver?.disconnect();
         playcountObserver = null;
-        playcountHover = null;
         playcountPaint = null;
     }
 
@@ -1326,6 +1501,10 @@
         if (key === 'search') {
             if (on) placeScopes();
             else removeScopes();
+            return;
+        }
+        if (key === 'preview') {
+            paintStats(on ? pickerHover : null);
             return;
         }
         if (on) boot();
@@ -1359,6 +1538,8 @@
         removeScopes();
         document.querySelector('.kai-options-button')?.remove();
         closeOptions?.();
+        pickerHover = null;
+        paintStats(null);
     });
 
     document.addEventListener('turbo:load', boot);

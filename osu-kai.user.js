@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         osu! Kai
 // @namespace    https://github.com/SayamaKaede
-// @version      0.0.5
+// @version      0.0.6
 // @description  osu! の Web サイトで、かゆいところに手が届く Tampermonkey 専用のスクリプト。左下の「Kai」からオプションを開く
 // @author       SayamaKaede
 // @homepageURL  https://github.com/SayamaKaede/osu-kai
@@ -1285,6 +1285,10 @@
             [4.2, '#FF8068'], [4.9, '#FF4E6F'], [5.8, '#C645B8'], [6.7, '#6563DE'], [7.7, '#18158E'], [9, '#000000'],
         ];
 
+        const DIFFICULTY_TEXT_STOPS = [
+            [9, '#F6F05C'], [9.9, '#FF8068'], [10.6, '#FF4E6F'], [11.5, '#C645B8'], [12.4, '#6563DE'],
+        ];
+
         const GAMMA = 2.2;
 
         function channels(hex) {
@@ -1294,12 +1298,23 @@
         function difficultyColour(rating) {
             if (!(rating >= 0.1)) return '#AAAAAA';
             if (rating >= 9) return '#000000';
+            return spectrum(DIFFICULTY_STOPS, rating);
+        }
+
+        function difficultyTextColour(rating) {
+            if (!(rating >= 6.5)) return '#000000';
+            if (rating < 9) return '#F6F05C';
+            return spectrum(DIFFICULTY_TEXT_STOPS, rating);
+        }
+
+        function spectrum(stops, value) {
+            const rating = Math.min(Math.max(value, stops[0][0]), stops[stops.length - 1][0]);
 
             let index = 0;
-            while (index < DIFFICULTY_STOPS.length - 2 && rating > DIFFICULTY_STOPS[index + 1][0]) index++;
+            while (index < stops.length - 2 && rating > stops[index + 1][0]) index++;
 
-            const [low, from] = DIFFICULTY_STOPS[index];
-            const [high, to] = DIFFICULTY_STOPS[index + 1];
+            const [low, from] = stops[index];
+            const [high, to] = stops[index + 1];
             const t = (rating - low) / (high - low);
 
             const mixed = channels(from).map((a, i) => {
@@ -1365,17 +1380,6 @@
             return holder;
         }
 
-        function readableOn(hex) {
-            const linear = channels(hex).map((c) => {
-                const v = c / 255;
-                return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-            });
-
-            const luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
-
-            return luminance < 0.18 ? '#ffffff' : '#000000';
-        }
-
         let popup = null;
         let popupPanel = null;
 
@@ -1406,13 +1410,13 @@
 
             const badgeCol = element('div', 'beatmap-list-item__col');
             const badge = element('div', 'difficulty-badge');
-            const colour = difficultyColour(beatmap.difficulty_rating ?? 0);
-            badge.style.setProperty('--bg', colour);
-            badge.style.color = readableOn(colour);
+            const rating = beatmap.difficulty_rating ?? 0;
+            badge.style.setProperty('--bg', difficultyColour(rating));
+            badge.style.color = difficultyTextColour(rating);
 
             const star = element('span', 'difficulty-badge__icon');
             star.append(element('span', 'fas fa-star'));
-            badge.append(star, element('span', 'difficulty-badge__rating', (beatmap.difficulty_rating ?? 0).toFixed(2)));
+            badge.append(star, element('span', 'difficulty-badge__rating', formatStars(rating)));
             badgeCol.append(badge);
 
             const mainCol = element('div', 'beatmap-list-item__col beatmap-list-item__col--main');

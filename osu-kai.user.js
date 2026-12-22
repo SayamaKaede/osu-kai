@@ -455,12 +455,10 @@
 }
 .beatmapset-panel--beatmaps-popup-visible[data-kai-year]::after { border-radius: 10px 10px 0 0; clip-path: inset(0 0 1px); }
 .kai-years-count { margin-left: 12px; color: hsl(var(--hsl-l1)); font-size: .8em; font-variant-numeric: tabular-nums; }
-.kai-guest__section { margin-top: 30px; }
-.kai-guest__heading {
-  display: flex; align-items: baseline; width: 100%;
-  background: none; border: none; padding: 0; margin: 0; color: inherit; font: inherit;
-  text-align: left; cursor: pointer;
-}
+.kai-guest__section > .title { cursor: pointer; }
+.kai-guest__section > .title:focus-visible { outline: 2px solid hsl(var(--hsl-pink-1)); outline-offset: 2px; }
+.kai-guest__section--folded > .title { opacity: .64; }
+.kai-guest__section--folded > :not(.title) { display: none; }
 .kai-guest__notice { color: hsl(var(--hsl-f1)); font-size: 12px; margin-top: 10px; }
 .kai-guest-replaced { display: none !important; }
 `;
@@ -2077,35 +2075,66 @@
             return button;
         }
 
-        function draw(section) {
+        function foldedByExpertPlus(section) {
+            return section.view.title.hasAttribute('data-oep-subsection-collapse');
+        }
+
+        function syncFold(section) {
+            const { block, title } = section.view;
+            const theirs = foldedByExpertPlus(section);
+
+            if (theirs) section.folded = false;
+            block.classList.toggle(`${PREFIX}__section--folded`, section.folded);
+
+            if (theirs) {
+                for (const name of ['role', 'tabindex', 'aria-expanded']) title.removeAttribute(name);
+            } else {
+                title.setAttribute('role', 'button');
+                title.setAttribute('tabindex', '0');
+                title.setAttribute('aria-expanded', String(!section.folded));
+            }
+        }
+
+        function frame(section) {
             const block = element('div', `${PREFIX}__section`);
-
-            const heading = element('button', `${PREFIX}__heading`);
-            heading.type = 'button';
-
             const title = element('h3', 'title title--page-extra-small', words()[section.titleKey]);
+            const count = element('span', 'title__count');
 
-            const whole = section.streams.every((s) => s.done);
-            title.append(element('span', 'title__count', whole ? String(section.sets.length) : `${section.sets.length}+`));
-
-            heading.append(title);
-
-            heading.addEventListener('click', () => {
+            const toggle = () => {
+                if (foldedByExpertPlus(section)) return;
                 section.folded = !section.folded;
-                render();
+                syncFold(section);
+            };
+
+            title.append(count);
+            title.addEventListener('click', toggle);
+            title.addEventListener('keydown', (event) => {
+                if (event.target !== title || (event.key !== 'Enter' && event.key !== ' ')) return;
+                event.preventDefault();
+                toggle();
             });
 
-            block.append(heading);
+            block.append(title);
 
-            if (section.folded) return block;
+            return { block, title, count };
+        }
 
+        function draw(section) {
+            section.view ??= frame(section);
+
+            const { block, title, count } = section.view;
+            const whole = section.streams.every((s) => s.done);
             const list = element('div', 'page-extra__beatmapsets js-audio--group');
+
+            count.textContent = whole ? String(section.sets.length) : `${section.sets.length}+`;
             for (const set of section.sets.slice(0, section.shown)) list.append(panel(set));
-            block.append(list);
+            block.replaceChildren(title, list);
 
             if (section.sets.length > section.shown || section.streams.some((s) => !s.done)) {
                 block.append(showMoreButton(section));
             }
+
+            syncFold(section);
 
             return block;
         }
@@ -2113,23 +2142,24 @@
         async function expand(section) {
             section.shown += PER_EXPANSION;
             section.loading = true;
-            render();
+            hidePopup();
+            draw(section);
 
             while (section.sets.length < section.shown && section.streams.some((s) => !s.done)) {
                 await readMore(section);
             }
 
             section.loading = false;
-            render();
+            hidePopup();
+            draw(section);
+            if (section.refused) render();
         }
 
         function before(anchor) {
-            const theirs = [...anchor.querySelectorAll('.page-extra__beatmapsets')]
-                .filter((list) => !list.closest(`.${PREFIX}`));
+            const nominated = [...anchor.querySelectorAll('.page-extra__beatmapsets')]
+                .find((list) => listSection(list) === 'nominatedBeatmapsets');
 
-            const heading = theirs[theirs.length - 1]?.previousElementSibling;
-
-            return /nominat|ノミネート/i.test(heading?.textContent ?? '') ? heading : null;
+            return nominated?.previousElementSibling ?? null;
         }
 
         function render() {
@@ -2659,6 +2689,7 @@
 
             if (started) {
                 if (sections && !document.querySelector(`.${PREFIX}`)) render();
+                for (const section of sections ?? []) if (section.view) syncFold(section);
                 return;
             }
 

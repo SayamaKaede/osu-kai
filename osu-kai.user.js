@@ -210,6 +210,7 @@
     const KEY = {
         snapshot: 'osu-friends:snapshot',
         options: 'osu-kai:options',
+        credits: 'osu-kai:credits',
     };
 
     const DATE_FORMATS = ['yyyy/mm/dd', 'mm/dd/yyyy', 'dd/mm/yyyy', 'yyyy-mm-dd'];
@@ -1206,25 +1207,141 @@
 
     const isGuestList = (list) => listSection(list) === 'guestBeatmapsets';
 
+    const credits = (() => {
+        const LIFETIME = 7 * 24 * 60 * 60 * 1000;
+
+        const LIMIT = 500;
+
+        const GAP = 1000;
+
+        const SETTLED = ['ranked', 'approved', 'loved'];
+
+        const tried = new Set();
+
+        let queue = [];
+        let running = false;
+        let blocked = false;
+
+        const isFresh = (entry) => entry != null && (entry.settled || Date.now() - entry.at < LIFETIME);
+
+        function trim(entries) {
+            return Object.fromEntries(Object.entries(entries)
+                .filter(([, entry]) => isFresh(entry))
+                .sort(([, a], [, b]) => b.at - a.at)
+                .slice(0, LIMIT));
+        }
+
+        const stored = store.get(KEY.credits, {});
+
+        let known = trim(stored);
+
+        if (Object.keys(known).length < Object.keys(stored).length) store.set(KEY.credits, known);
+
+        async function read(id) {
+            const response = await fetch(`/beatmapsets/${id}`, { credentials: 'same-origin' });
+
+            if (response.status === 404) return { settled: false, owners: {} };
+            if (!response.ok) throw new Trouble(`/beatmapsets/${id}: ${response.status}`);
+
+            const html = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const set = JSON.parse(html.getElementById('json-beatmapset')?.textContent ?? 'null');
+
+            if (!set?.beatmaps?.every((beatmap) => Array.isArray(beatmap.owners))) {
+                throw new Trouble(words().missing('#json-beatmapset .beatmaps[].owners'));
+            }
+
+            return {
+                settled: SETTLED.includes(set.status),
+                owners: Object.fromEntries(set.beatmaps
+                    .filter((beatmap) => beatmap.owners.length > 1)
+                    .map((beatmap) => [beatmap.id, beatmap.owners.map((owner) => owner.id)])),
+            };
+        }
+
+        async function run() {
+            running = true;
+
+            while (queue.length > 0) {
+                const id = queue.shift();
+
+                tried.add(id);
+
+                try {
+                    const answer = await read(id);
+
+                    known = trim({ ...store.get(KEY.credits, {}), [id]: { at: Date.now(), ...answer } });
+                    store.set(KEY.credits, known);
+                    tried.delete(id);
+                } catch (error) {
+                    blocked = true;
+                    queue = [];
+                    console.warn('[osu! Kai]', words().guestMissing(error.message ?? String(error)));
+                    break;
+                }
+
+                markGuest();
+                await new Promise((resolve) => setTimeout(resolve, GAP));
+            }
+
+            running = false;
+        }
+
+        function want(ids) {
+            queue = blocked ? [] : [...new Set(ids)].filter((id) => !tried.has(id) && !isFresh(known[id]));
+
+            if (queue.length > 0 && !running) run();
+        }
+
+        function has(beatmap, userId) {
+            const entry = known[beatmap.beatmapset_id];
+
+            return isFresh(entry) && (entry.owners[beatmap.id] ?? []).includes(userId);
+        }
+
+        return { want, has };
+    })();
+
+    const ownsBeatmap = (beatmap, userId) => beatmap.user_id === userId
+        || (beatmap.owners ?? []).some((owner) => owner.id === userId)
+        || credits.has(beatmap, userId);
+
+    const kaiBeatmaps = new WeakMap();
+
     function markGuest() {
-        if (!options().guest || !location.pathname.startsWith('/users/')) return;
-
-        const owned = document.querySelectorAll('[data-kai-owner]:not(.kai-gd)');
-
-        if (owned.length > 0) {
-            ensureStyle();
-            for (const element of owned) element.classList.add('kai-gd');
+        if (!options().guest || !location.pathname.startsWith('/users/')) {
+            credits.want([]);
+            return;
         }
 
         const lists = document.querySelectorAll('.page-extra__beatmapsets');
 
-        if (lists.length === 0) return;
+        if (lists.length === 0) {
+            credits.want([]);
+            return;
+        }
 
         const heading = lists[0].closest('.page-extra')?.querySelector('h2, h3');
 
         try {
             const owner = profileUserId();
             const marks = [];
+            const unclear = [];
+            const check = (set) => {
+                if (!(set.beatmaps ?? []).some((beatmap) => ownsBeatmap(beatmap, owner))) unclear.push(set.id);
+            };
+
+            for (const element of document.querySelectorAll('[data-kai-beatmap]')) {
+                const beatmap = kaiBeatmaps.get(element);
+
+                if (beatmap) marks.push([element, ownsBeatmap(beatmap, owner)]);
+            }
+
+            for (const panel of document.querySelectorAll('.kai-guest .beatmapset-panel')) {
+                const set = panelSets.get(panel);
+
+                if (set) check(set);
+            }
+
             const ours = [...lists].filter((list) => reactFiber(list));
 
             if (ours.length === 0) throw new Trouble(words().missing('.page-extra__beatmapsets __reactFiber'));
@@ -1233,8 +1350,10 @@
                 if (!isGuestList(list)) continue;
 
                 for (const dot of list.querySelectorAll('.beatmapset-panel__beatmap-dot')) {
-                    marks.push([dot, reactProp(dot, 'beatmap', 3).user_id === owner]);
+                    marks.push([dot, ownsBeatmap(reactProp(dot, 'beatmap', 3), owner)]);
                 }
+
+                for (const panel of list.querySelectorAll('.beatmapset-panel')) check(reactProp(panel, 'beatmapset', 8));
             }
 
             for (const popup of document.querySelectorAll('.beatmaps-popup')) {
@@ -1244,12 +1363,13 @@
                 const guest = list != null && isGuestList(list);
 
                 for (const item of popup.querySelectorAll('.beatmaps-popup-item')) {
-                    marks.push([item, guest && reactProp(item, 'beatmap', 3).user_id === owner]);
+                    marks.push([item, guest && ownsBeatmap(reactProp(item, 'beatmap', 3), owner)]);
                 }
             }
 
             ensureStyle();
             for (const [element, on] of marks) element.classList.toggle('kai-gd', on);
+            credits.want(unclear);
             if (heading?.dataset.kaiGuest) {
                 heading.removeAttribute('title');
                 delete heading.dataset.kaiGuest;
@@ -1262,6 +1382,7 @@
     }
 
     function unmarkGuest() {
+        credits.want([]);
         for (const element of document.querySelectorAll('.kai-gd')) element.classList.remove('kai-gd');
     }
 
@@ -1676,13 +1797,13 @@
         }
 
         function owns(beatmap) {
-            return beatmap.user_id === profileId || (beatmap.owners ?? []).some((owner) => owner.id === profileId);
+            return ownsBeatmap(beatmap, profileId);
         }
 
         function markOwner(node, beatmap) {
-            if (!owns(beatmap)) return;
-            node.dataset.kaiOwner = '1';
-            if (options().guest) node.classList.add('kai-gd');
+            kaiBeatmaps.set(node, beatmap);
+            node.dataset.kaiBeatmap = beatmap.id;
+            if (options().guest && owns(beatmap)) node.classList.add('kai-gd');
         }
 
         function statsItem(kind, icon, text) {

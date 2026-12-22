@@ -15,6 +15,7 @@
 - 譜面の検索欄に、タイトル・アーティストなどの項目で検索するボタンを表示
 - プロフィールに、Pending・Graveyard の GD の譜面も表示
 - プロフィールの GD 欄で、そのユーザーの難易度をハイライト
+- プロフィールで Ranked・アップロード・最終更新の年を選んで、当てはまる譜面をハイライト
 
 今後のアップデートで、さらに機能を追加する予定です
 
@@ -35,5 +36,6 @@ Install [Tampermonkey](https://www.tampermonkey.net/), then press the button abo
 - Search beatmaps by title, artist and more with buttons in the search box
 - Show pending and graveyard guest beatmaps on profiles
 - Highlight the user's own difficulties in guest beatmaps on profiles
+- Highlight beatmaps on profiles by the year they were ranked, submitted or updated
 
 More features are planned for future updates

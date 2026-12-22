@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         osu! Kai
 // @namespace    https://github.com/SayamaKaede
-// @version      0.0.6
+// @version      0.0.7
 // @description  osu! の Web サイトで、かゆいところに手が届く Tampermonkey 専用のスクリプト。左下の「Kai」からオプションを開く
 // @author       SayamaKaede
 // @homepageURL  https://github.com/SayamaKaede/osu-kai
@@ -65,9 +65,24 @@
             guestPending: 'ゲスト難易度のPendingビートマップ',
             guestGraveyard: 'ゲスト難易度のGraveyardビートマップ',
             guestSignedOut: 'osu!にログインすると表示されます',
-            showMore: 'もっと見る',
             loading: '読み込み中…',
-            badge: { nsfw: '過激表現を含む', spotlight: 'スポットライト', featured_artist: '注目アーティスト' },
+            yearsFeature: '譜面を年でハイライト',
+            years: '年でハイライト',
+            yearsFrom: '年の範囲の片方',
+            yearsTo: '年の範囲のもう片方',
+            yearsDates: '日付の種類',
+            thisYear: '今年',
+            yearsRanked: 'Ranked',
+            yearsRankedTip: 'Ranked・Approved・Qualified・Loved になった日',
+            yearsSubmitted: 'アップロード',
+            yearsSubmittedTip: '最初にアップロードされた日',
+            yearsUpdated: '最終更新',
+            yearsUpdatedTip: '最後に更新された日。Ranked などの譜面は、Ranked になった日で判定します',
+            yearsMatch: '複数選んだときの条件',
+            yearsAnyTip: '選んだ日付のどれかが範囲に入る譜面',
+            yearsAllTip: '選んだ日付がすべて範囲に入る譜面',
+            yearsPartial: '表示中の譜面だけの数です。残りを表示すると増えることがあります',
+            yearsMissing: (reason) => `譜面の日付を取得できません: ${reason}`,
             searchIn: '検索する項目',
             back: '戻る',
             close: '閉じる',
@@ -113,9 +128,24 @@
             guestPending: 'Pending Guest Beatmaps',
             guestGraveyard: 'Graveyarded Guest Beatmaps',
             guestSignedOut: 'Sign in to osu! to see these',
-            showMore: 'show more',
             loading: 'loading…',
-            badge: { nsfw: 'Explicit', spotlight: 'Spotlight', featured_artist: 'Featured Artist' },
+            yearsFeature: 'Highlight beatmaps by year',
+            years: 'Highlight by year',
+            yearsFrom: 'One end of the year range',
+            yearsTo: 'Other end of the year range',
+            yearsDates: 'Dates to check',
+            thisYear: 'This year',
+            yearsRanked: 'Ranked',
+            yearsRankedTip: 'The day it became Ranked, Approved, Qualified or Loved',
+            yearsSubmitted: 'Submitted',
+            yearsSubmittedTip: 'The day it was first uploaded',
+            yearsUpdated: 'Updated',
+            yearsUpdatedTip: 'The day it was last updated. Ranked beatmaps and the like use the day they became Ranked',
+            yearsMatch: 'When several dates are selected',
+            yearsAnyTip: 'At least one selected date is in the range',
+            yearsAllTip: 'Every selected date is in the range',
+            yearsPartial: 'Counts only the beatmaps shown so far. Showing the rest may raise it',
+            yearsMissing: (reason) => `Beatmap dates unavailable: ${reason}`,
             searchIn: 'Search in',
             back: 'Back',
             close: 'Close',
@@ -123,6 +153,36 @@
     };
 
     const words = () => WORDS[japanese() ? 'ja' : 'en'];
+
+    function osuText(key, replacements = {}) {
+        for (const locale of [page.currentLocale, page.fallbackLocale]) {
+            const found = page.Lang.get(key, replacements, locale);
+
+            if (found && found !== key) return found;
+        }
+
+        return key;
+    }
+
+    const PREFERENCE_DEFAULTS = {
+        beatmapset_card_size: 'normal',
+        beatmapset_show_anime_cover: true,
+        beatmapset_show_nsfw: false,
+        beatmapset_title_show_original: false,
+    };
+
+    let preferenceWarned = false;
+
+    function preference(name) {
+        const value = page.osuCore?.userPreferences?.get(name);
+
+        if (value != null) return value;
+
+        if (!preferenceWarned) console.warn('[osu! Kai]', words().missing(`osuCore.userPreferences ${name}`));
+        preferenceWarned = true;
+
+        return PREFERENCE_DEFAULTS[name];
+    }
 
     const hasGM = typeof GM_getValue === 'function';
 
@@ -154,7 +214,10 @@
 
     const DATE_FORMATS = ['yyyy/mm/dd', 'mm/dd/yyyy', 'dd/mm/yyyy', 'yyyy-mm-dd'];
 
-    const DEFAULT_OPTIONS = { dateFormat: DATE_FORMATS[0], friends: true, playcount: true, alternate: true, preview: true, search: true, guest: true, guestMore: true };
+    const DEFAULT_OPTIONS = {
+        dateFormat: DATE_FORMATS[0], friends: true, playcount: true, alternate: true, preview: true, search: true, guest: true, guestMore: true,
+        years: true, yearFilter: { from: 'now', to: 'now', match: 'any' },
+    };
 
     function options() {
         return { ...DEFAULT_OPTIONS, ...store.get(KEY.options, {}) };
@@ -320,7 +383,10 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .kai-stack { position: relative; overflow: hidden; }
-.kai-stack__page { position: absolute; left: 0; right: 0; top: 0; padding: 4px 16px 16px; background: hsl(var(--hsl-b4)); }
+.kai-stack__page {
+  position: absolute; left: 0; right: 0; top: 0; max-height: calc(100vh - 160px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 4px 16px 16px; background: hsl(var(--hsl-b4)); scrollbar-width: thin;
+}
 .kai-stack__page--top { box-shadow: -8px 0 24px -12px rgb(0 0 0 / .4); }
 .kai-stack__shade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 .kai-options__section { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: hsl(var(--hsl-c2)); }
@@ -365,6 +431,30 @@
 .kai-scope--sticky { margin: 4px 0 8px; }
 .beatmapset-panel__beatmap-dot.kai-gd { margin: 0 3px; outline: 1px solid hsl(var(--hsl-c1)); outline-offset: 1px; }
 .beatmaps-popup-item.kai-gd { background: hsla(var(--hsl-c1), .1); border-radius: 4px; }
+.kai-years { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0 16px; color: hsl(var(--hsl-c1)); font-size: 13px; line-height: 1; }
+.kai-years__group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.kai-years__group[hidden] { display: none; }
+.kai-years__label { color: hsl(var(--hsl-c2)); }
+.kai-years__select { position: relative; display: inline-flex; align-items: center; }
+.kai-years__select select {
+  appearance: none; height: 24px; margin: 0; padding: 0 28px 0 12px; border: 0; border-radius: 12px;
+  background: hsla(var(--hsl-c1), .06); color: hsl(var(--hsl-l1)); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer;
+  transition: background-color .15s ease-out;
+}
+.kai-years__select select:hover { background: hsla(var(--hsl-c1), .12); }
+.kai-years__select option { background: hsl(var(--hsl-b4)); color: hsl(var(--hsl-c1)); }
+.kai-years__select .fas { position: absolute; right: 12px; font-size: 10px; color: hsl(var(--hsl-l2)); pointer-events: none; }
+.kai-years .kai-scope__item[aria-checked="true"], .kai-years .kai-scope__item[aria-pressed="true"] { background: hsla(var(--hsl-c1), .16); color: hsl(var(--hsl-l1)); }
+.kai-years .kai-scope__item[aria-checked="true"] .fas { color: hsl(var(--hsl-pink-1)); opacity: 1; }
+.kai-years__match { display: flex; border-radius: 12px; background: hsla(var(--hsl-c1), .06); }
+.kai-years__match .kai-scope__item { background: none; }
+.kai-years__select select:focus-visible { outline: 2px solid hsl(var(--hsl-pink-1)); outline-offset: 2px; }
+.beatmapset-panel[data-kai-year]::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; border-radius: 10px; pointer-events: none;
+  box-shadow: inset 0 0 0 1px hsl(var(--hsl-h1));
+}
+.beatmapset-panel--beatmaps-popup-visible[data-kai-year]::after { border-radius: 10px 10px 0 0; clip-path: inset(0 0 1px); }
+.kai-years-count { margin-left: 12px; color: hsl(var(--hsl-l1)); font-size: .8em; font-variant-numeric: tabular-nums; }
 .kai-guest__section { margin-top: 30px; }
 .kai-guest__heading {
   display: flex; align-items: baseline; width: 100%;
@@ -730,7 +820,7 @@
         const paint = () => {
             const id = pickerTarget(pickerHover ?? activePickerHref())?.id ?? null;
             const count = id == null ? null : counts.get(id);
-            const label = count == null ? '-' : count.toLocaleString();
+            const label = count == null ? '-' : page.defaultNumberFormatter.format(count);
 
             if (number.textContent !== label) number.textContent = label;
             value.title = w.playcount;
@@ -1106,13 +1196,17 @@
         throw new Trouble(words().missing(`props.${name}`));
     }
 
-    function isGuestList(list) {
-        for (let fiber = reactFiber(list).child; fiber; fiber = fiber.sibling) {
-            if (fiber.memoizedProps?.data === 'guestBeatmapsets') return true;
+    function listSection(list) {
+        for (let fiber = reactFiber(list)?.child; fiber; fiber = fiber.sibling) {
+            const data = fiber.memoizedProps?.data;
+
+            if (typeof data === 'string') return data;
         }
 
-        return false;
+        return null;
     }
+
+    const isGuestList = (list) => listSection(list) === 'guestBeatmapsets';
 
     function markGuest() {
         if (!options().guest || !location.pathname.startsWith('/users/')) return;
@@ -1173,6 +1267,254 @@
         for (const element of document.querySelectorAll('.kai-gd')) element.classList.remove('kai-gd');
     }
 
+    const panelSets = new WeakMap();
+
+    const FIRST_YEAR = 2007;
+
+    const YEAR_DATES = [
+        ['ranked', 'yearsRanked', 'yearsRankedTip'],
+        ['submitted', 'yearsSubmitted', 'yearsSubmittedTip'],
+        ['updated', 'yearsUpdated', 'yearsUpdatedTip'],
+    ];
+
+    const RANKED_STATUSES = ['ranked', 'approved', 'qualified', 'loved'];
+
+    function yearDate(set, kind) {
+        if (kind === 'submitted') return set.submitted_date;
+        if (RANKED_STATUSES.includes(set.status)) return set.ranked_date;
+
+        return kind === 'updated' ? set.last_updated : null;
+    }
+
+    const YEARS_SECTION = '[data-page-id="beatmaps"] > .page-extra';
+
+    const yearsDash = () => (japanese() ? '〜' : '–');
+
+    let yearDates = [];
+
+    const LIST_ORDER = {
+        rankedBeatmapsets: 'ranked_date',
+        lovedBeatmapsets: 'ranked_date',
+        guestBeatmapsets: 'ranked_date',
+        nominatedBeatmapsets: 'ranked_date',
+        pendingBeatmapsets: 'last_updated',
+        graveyardBeatmapsets: 'last_updated',
+    };
+
+    function yearListOrder(list) {
+        return list.closest('.kai-guest') ? 'last_updated' : LIST_ORDER[listSection(list)];
+    }
+
+    function yearNeedsRanked() {
+        return yearDates.includes('ranked') && (yearDates.length === 1 || options().yearFilter.match === 'all');
+    }
+
+    function yearRange() {
+        const { from, to } = options().yearFilter;
+        const now = new Date().getFullYear();
+
+        return [from, to].map((year) => (year === 'now' ? now : year)).sort((a, b) => a - b);
+    }
+
+    function yearCondition() {
+        const { match } = options().yearFilter;
+        const [first, last] = yearRange();
+        const kinds = YEAR_DATES.filter(([kind]) => yearDates.includes(kind)).map(([, label]) => words()[label]);
+
+        return `${first === last ? first : `${first}${yearsDash()}${last}`} ${kinds.join(match === 'all' ? ' and ' : ' or ')}`;
+    }
+
+    function yearMatcher() {
+        const { match } = options().yearFilter;
+
+        if (!options().years || yearDates.length === 0) return null;
+
+        const [first, last] = yearRange();
+
+        const inside = (set) => (kind) => {
+            const date = yearDate(set, kind);
+            const year = date ? new Date(date).getFullYear() : NaN;
+
+            return year >= first && year <= last;
+        };
+
+        return (set) => (match === 'all' ? yearDates.every(inside(set)) : yearDates.some(inside(set)));
+    }
+
+    function paintYearCount(list, count, shown, oldest) {
+        const before = list.previousElementSibling;
+        const title = before?.matches('.title') ? before : before?.querySelector('.title');
+        let mark = title?.querySelector('.kai-years-count');
+
+        if (!title) return;
+
+        const order = yearListOrder(list);
+
+        if (count == null || (order === 'last_updated' && yearNeedsRanked())) {
+            mark?.remove();
+            return;
+        }
+
+        const total = title.querySelector('.title__count')?.textContent ?? '';
+        const more = total.includes('+') || Number(total.replace(/\D/g, '')) > shown;
+        const reached = oldest?.[order] ? new Date(oldest[order]).getFullYear() : Infinity;
+        const partial = more && reached >= yearRange()[0];
+        const content = `${yearCondition()}: ${page.defaultNumberFormatter.format(count)}${partial ? '+' : ''}`;
+
+        if (!mark) {
+            mark = Object.assign(document.createElement('span'), { className: 'kai-years-count' });
+            title.append(mark);
+        }
+
+        if (mark.textContent === content) return;
+
+        mark.textContent = content;
+        if (partial) mark.title = words().yearsPartial;
+        else mark.removeAttribute('title');
+    }
+
+    let yearsTrouble = null;
+
+    function markYears() {
+        const matches = yearMatcher();
+        const label = document.querySelector('.kai-years__label');
+        let trouble = null;
+
+        if (matches) ensureStyle();
+
+        for (const list of document.querySelectorAll(`${YEARS_SECTION} .page-extra__beatmapsets`)) {
+            const panels = list.querySelectorAll('.beatmapset-panel');
+            let oldest = null;
+            let count = 0;
+
+            for (const panel of panels) {
+                let on = false;
+
+                try {
+                    const set = panelSets.get(panel) ?? (matches && reactFiber(panel) ? reactProp(panel, 'beatmapset', 8) : null);
+                    on = Boolean(matches && set && matches(set));
+                    if (set) oldest = set;
+                    if (on) count++;
+                } catch (error) {
+                    trouble = error.message ?? String(error);
+                }
+
+                if (panel.hasAttribute('data-kai-year') !== on) panel.toggleAttribute('data-kai-year', on);
+            }
+
+            paintYearCount(list, matches && oldest ? count : null, panels.length, oldest);
+        }
+
+        if (trouble && trouble !== yearsTrouble) console.error('[osu! Kai]', words().yearsMissing(trouble));
+        yearsTrouble = trouble;
+
+        if (!label) return;
+        if (trouble) label.title = words().yearsMissing(trouble);
+        else if (label.title) label.removeAttribute('title');
+    }
+
+    function yearSelect(key, label) {
+        const w = words();
+        const wrap = Object.assign(document.createElement('span'), { className: 'kai-years__select' });
+        const select = document.createElement('select');
+        const now = new Date().getFullYear();
+
+        select.setAttribute('aria-label', label);
+        select.append(new Option(w.thisYear, 'now'));
+        for (let year = now - 1; year >= FIRST_YEAR; year--) select.append(new Option(String(year), String(year)));
+
+        const chosen = options().yearFilter[key];
+        select.value = chosen === now ? 'now' : String(chosen);
+
+        select.addEventListener('change', () => {
+            setYearFilter({ [key]: select.value === 'now' ? 'now' : Number(select.value) });
+        });
+
+        wrap.append(select, Object.assign(document.createElement('span'), { className: 'fas fa-chevron-down' }));
+        return wrap;
+    }
+
+    function setYearFilter(change) {
+        setOption('yearFilter', { ...options().yearFilter, ...change });
+        markYears();
+    }
+
+    function yearsRow() {
+        const w = words();
+        const make = (tag, className, props = {}) => Object.assign(document.createElement(tag), { className, ...props });
+
+        const row = make('div', 'kai-years');
+        const range = make('div', 'kai-years__group');
+        const kinds = make('div', 'kai-years__group');
+        const match = make('div', 'kai-years__match kai-years__group');
+
+        range.append(
+            make('span', 'kai-years__label', { textContent: w.years }),
+            yearSelect('from', w.yearsFrom), yearsDash(), yearSelect('to', w.yearsTo),
+        );
+
+        kinds.setAttribute('role', 'group');
+        kinds.setAttribute('aria-label', w.yearsDates);
+        match.setAttribute('role', 'group');
+        match.setAttribute('aria-label', w.yearsMatch);
+
+        const paint = () => {
+            const filter = options().yearFilter;
+
+            for (const button of kinds.children) {
+                const on = yearDates.includes(button.dataset.kind);
+                button.setAttribute('aria-checked', String(on));
+                button.firstElementChild.className = on ? 'fas fa-check-square' : 'far fa-square';
+            }
+
+            for (const button of match.children) button.setAttribute('aria-pressed', String(button.dataset.match === filter.match));
+            match.hidden = yearDates.length < 2;
+        };
+
+        for (const [kind, label, tip] of YEAR_DATES) {
+            const button = make('button', 'kai-scope__item', { type: 'button', title: w[tip] });
+            button.setAttribute('role', 'checkbox');
+            button.dataset.kind = kind;
+            button.append(make('span', 'far fa-square'), w[label]);
+            button.addEventListener('click', () => {
+                yearDates = yearDates.includes(kind) ? yearDates.filter((other) => other !== kind) : [...yearDates, kind];
+                markYears();
+                paint();
+            });
+            kinds.append(button);
+        }
+
+        for (const [value, label, tip] of [['any', 'or', w.yearsAnyTip], ['all', 'and', w.yearsAllTip]]) {
+            const button = make('button', 'kai-scope__item', { type: 'button', title: tip, textContent: label });
+            button.dataset.match = value;
+            button.addEventListener('click', () => {
+                setYearFilter({ match: value });
+                paint();
+            });
+            match.append(button);
+        }
+
+        paint();
+        row.append(range, kinds, match);
+        return row;
+    }
+
+    function placeYears() {
+        if (!options().years) return;
+
+        const section = document.querySelector(YEARS_SECTION);
+
+        if (!section?.firstElementChild || section.querySelector(':scope > .kai-years')) return;
+
+        ensureStyle();
+        section.firstElementChild.after(yearsRow());
+    }
+
+    function removeYears() {
+        for (const element of document.querySelectorAll('.kai-years, .kai-years-count')) element.remove();
+        for (const panel of document.querySelectorAll('[data-kai-year]')) panel.removeAttribute('data-kai-year');
+    }
+
     const guestMore = (() => {
         const PREFIX = 'kai-guest';
 
@@ -1189,7 +1531,9 @@
             { id: 'graveyard', titleKey: 'guestGraveyard', states: ['graveyard'] },
         ];
 
-        const STATUS_LABEL = { pending: 'Pending', wip: 'WIP', graveyard: 'Graveyard' };
+        const POPUP_SHOW_DELAY = 100;
+
+        const POPUP_HIDE_DELAY = 500;
 
         const MODES = ['osu', 'taiko', 'fruits', 'mania'];
 
@@ -1351,12 +1695,19 @@
             return item;
         }
 
+        function beatmapsIn(set, mode) {
+            return (set.beatmaps ?? []).filter((b) => b.mode === mode).sort((a, b) =>
+                Number(b.convert ?? false) - Number(a.convert ?? false)
+                || (mode === 'mania' ? (a.cs ?? 0) - (b.cs ?? 0) : 0)
+                || (a.difficulty_rating ?? 0) - (b.difficulty_rating ?? 0));
+        }
+
         function dots(set) {
+            const compact = (set.beatmaps ?? []).length > DOTS_LIMIT;
             const holder = element('div', 'beatmapset-panel__extra-item beatmapset-panel__extra-item--dots');
 
             for (const mode of MODES) {
-                const inMode = (set.beatmaps ?? []).filter((b) => b.mode === mode)
-                    .sort((a, b) => (a.difficulty_rating ?? 0) - (b.difficulty_rating ?? 0));
+                const inMode = beatmapsIn(set, mode);
 
                 if (inMode.length === 0) continue;
 
@@ -1364,7 +1715,7 @@
                 icon.append(element('i', `fal fa-extra-mode-${mode}`));
                 holder.append(icon);
 
-                if (inMode.length > DOTS_LIMIT) {
+                if (compact) {
                     holder.append(element('div', 'beatmapset-panel__beatmap-count', String(inMode.length)));
                     continue;
                 }
@@ -1382,20 +1733,14 @@
 
         let popup = null;
         let popupPanel = null;
+        let popupTimer = null;
 
         function portal() {
             return document.querySelector('.js-portal') ?? document.body;
         }
 
         function cardSize() {
-            const MARK = 'beatmapset-panel--size-';
-
-            for (const panel of document.querySelectorAll(`.beatmapset-panel:not(.${PREFIX}__panel)`)) {
-                const found = [...panel.classList].find((name) => name.startsWith(MARK));
-                if (found) return found.slice(MARK.length);
-            }
-
-            return 'extra';
+            return preference('beatmapset_card_size');
         }
 
         function popupItem(beatmap) {
@@ -1435,8 +1780,7 @@
             const content = element('div', 'beatmaps-popup__content');
 
             for (const mode of MODES) {
-                const inMode = (set.beatmaps ?? []).filter((b) => b.mode === mode)
-                    .sort((a, b) => (a.difficulty_rating ?? 0) - (b.difficulty_rating ?? 0));
+                const inMode = beatmapsIn(set, mode);
 
                 if (inMode.length === 0) continue;
 
@@ -1450,7 +1794,24 @@
             return node;
         }
 
+        function showPopupSoon(root, set) {
+            clearTimeout(popupTimer);
+
+            if (popupPanel === root) return;
+
+            popupTimer = setTimeout(() => {
+                if (root.isConnected) showPopup(root, set);
+            }, POPUP_SHOW_DELAY);
+        }
+
+        function hidePopupSoon() {
+            clearTimeout(popupTimer);
+            popupTimer = setTimeout(hidePopup, POPUP_HIDE_DELAY);
+        }
+
         function hidePopup() {
+            clearTimeout(popupTimer);
+
             if (popupPanel) popupPanel.classList.remove('beatmapset-panel--beatmaps-popup-visible');
             if (popup) popup.remove();
 
@@ -1488,9 +1849,11 @@
             popup.style.left = `${box.left - landed.left}px`;
             popup.style.top = `${box.bottom - landed.top}px`;
 
+            popup.addEventListener('mouseenter', () => clearTimeout(popupTimer));
+
             popup.addEventListener('mouseleave', (e) => {
-                if (popupPanel && popupPanel.contains(e.relatedTarget)) return;
-                hidePopup();
+                if (root.contains(e.relatedTarget)) hidePopupSoon();
+                else hidePopup();
             });
 
             popupPanel = root;
@@ -1506,8 +1869,12 @@
 
             node.style.setProperty('--bg-default', `var(--bg-default-${(set.id ?? 0) % 6})`);
 
+            const visible = (!set.nsfw || preference('beatmapset_show_nsfw'))
+                && (!set.anime_cover || preference('beatmapset_show_anime_cover'));
             const normal = set.covers?.[size];
             const retina = set.covers?.[`${size}@2x`];
+
+            if (!visible || normal?.endsWith('?0')) return node;
 
             if (normal) node.style.setProperty('--bg', `url("${normal}")`);
             if (retina) node.style.setProperty('--bg-2x', `url("${retina}")`);
@@ -1523,17 +1890,8 @@
             return mine ? `/beatmapsets/${set.id}#${mine.mode}/${mine.id}` : `/beatmapsets/${set.id}`;
         }
 
-        function mappedBy() {
-            const row = document.querySelector('.beatmapset-panel__info-row--mapper .u-ellipsis-overflow');
-            const name = row?.querySelector('a')?.textContent ?? '';
-            const whole = row?.textContent ?? '';
-            const at = name === '' ? -1 : whole.indexOf(name);
-
-            return at > 0 ? whole.slice(0, at) : 'mapped by ';
-        }
-
         function number(value) {
-            return (value ?? 0).toLocaleString(locale());
+            return page.defaultNumberFormatter.format(value ?? 0);
         }
 
         function beatmapsetBadge(set, type) {
@@ -1555,7 +1913,7 @@
                     break;
             }
 
-            const mark = element(url == null ? 'span' : 'a', `beatmapset-badge beatmapset-badge--${type}`, words().badge[type]);
+            const mark = element(url == null ? 'span' : 'a', `beatmapset-badge beatmapset-badge--${type}`, osuText(`beatmapsets.${type}_badge.label`));
             if (url != null) mark.href = url;
 
             return mark;
@@ -1564,8 +1922,10 @@
         function panel(set) {
             const link = href(set);
             const hyped = set.hype != null;
+            const audible = !set.nsfw || preference('beatmapset_show_nsfw');
 
-            const root = element('div', `beatmapset-panel beatmapset-panel--size-${cardSize()}${hyped ? ' beatmapset-panel--with-hype-counts' : ''} js-audio--player ${PREFIX}__panel`);
+            const root = element('div', `beatmapset-panel beatmapset-panel--size-${cardSize()}${hyped ? ' beatmapset-panel--with-hype-counts' : ''}${audible ? ' js-audio--player' : ''} ${PREFIX}__panel`);
+            panelSets.set(root, set);
             if (set.preview_url) root.dataset.audioUrl = set.preview_url;
 
             const covers = element('a', 'beatmapset-panel__cover-container');
@@ -1580,18 +1940,22 @@
             const content = element('div', 'beatmapset-panel__content');
 
             const play = element('div', 'beatmapset-panel__play-container');
-            const playButton = element('button', 'beatmapset-panel__play js-audio--play');
-            playButton.type = 'button';
-            playButton.append(element('span', 'play-button'));
-            play.append(playButton);
+            if (audible) {
+                const playButton = element('button', 'beatmapset-panel__play js-audio--play');
+                playButton.type = 'button';
+                playButton.append(element('span', 'play-button'));
+                play.append(playButton);
+            }
 
             const info = element('div', 'beatmapset-panel__info');
 
-            const original = preferOriginal();
+            const original = preference('beatmapset_title_show_original');
 
             for (const [kind, text, marks] of [
                 ['title', original ? (set.title_unicode || set.title) : (set.title || set.title_unicode), ['nsfw', 'spotlight']],
-                ['artist', `by ${original ? (set.artist_unicode || set.artist) : (set.artist || set.artist_unicode)}`, ['featured_artist']],
+                ['artist', osuText('beatmapsets.show.details.by_artist', {
+                    artist: original ? (set.artist_unicode || set.artist) : (set.artist || set.artist_unicode),
+                }), ['featured_artist']],
             ]) {
                 const row = element('div', `beatmapset-panel__info-row beatmapset-panel__info-row--${kind}`);
                 const anchor = element('a', 'beatmapset-panel__main-link u-ellipsis-overflow', text ?? '');
@@ -1613,11 +1977,12 @@
             info.append(source);
 
             const mapper = element('div', 'beatmapset-panel__info-row beatmapset-panel__info-row--mapper');
-            const mapperWrap = element('div', 'u-ellipsis-overflow', mappedBy());
+            const mapperWrap = element('div', 'u-ellipsis-overflow');
+            const [mapperBefore, mapperAfter = ''] = osuText('beatmapsets.show.details.mapped_by').split(':mapper');
             const mapperLink = element('a', 'js-usercard beatmapset-panel__mapper-link u-hover', set.creator ?? '');
             mapperLink.href = `/users/${set.user_id}`;
             mapperLink.dataset.userId = String(set.user_id);
-            mapperWrap.append(mapperLink);
+            mapperWrap.append(mapperBefore, mapperLink, mapperAfter);
             mapper.append(mapperWrap);
             info.append(mapper);
 
@@ -1645,7 +2010,7 @@
             extra.href = link;
 
             const badgeItem = element('div', 'beatmapset-panel__extra-item');
-            const badge = element('div', 'beatmapset-status beatmapset-status--panel', STATUS_LABEL[set.status] ?? set.status);
+            const badge = element('div', 'beatmapset-status beatmapset-status--panel', osuText(`beatmapsets.show.status.${set.status}`));
             badge.style.setProperty('--bg-hsl', `var(--beatmapset-${set.status}-bg-hsl)`);
             badge.style.setProperty('--colour', `var(--beatmapset-${set.status}-colour)`);
             badgeItem.append(badge);
@@ -1653,24 +2018,20 @@
             extra.append(badgeItem, dots(set));
             info.append(extra);
 
-            extra.addEventListener('mouseenter', () => showPopup(root, set));
+            extra.addEventListener('mouseenter', () => showPopupSoon(root, set));
+            extra.addEventListener('mouseleave', hidePopupSoon);
 
             root.addEventListener('mouseleave', (e) => {
                 if (popup && popup.contains(e.relatedTarget)) return;
                 hidePopup();
             });
 
-            root.addEventListener('mousemove', (e) => {
-                if (popupPanel !== root) return;
-
-                const box = root.getBoundingClientRect();
-                if (e.clientY < box.top + box.height / 2) hidePopup();
-            });
-
             const menuContainer = element('div', 'beatmapset-panel__menu-container');
             const menu = element('div', 'beatmapset-panel__menu');
-            const download = element('a', 'beatmapset-panel__menu-item');
-            download.href = `/beatmapsets/${set.id}/download`;
+            const disabled = set.availability?.download_disabled;
+            const download = element(disabled ? 'span' : 'a', `beatmapset-panel__menu-item${disabled ? ' beatmapset-panel__menu-item--disabled' : ''}`);
+            if (disabled) download.title = osuText('beatmapsets.availability.disabled');
+            else download.href = `/beatmapsets/${set.id}/download`;
             download.append(element('span', 'fas fa-file-download'));
             menu.append(download);
             menuContainer.append(menu);
@@ -1689,13 +2050,6 @@
             return parsed.toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric' });
         }
 
-        function preferOriginal() {
-            const shown = document.querySelector('.beatmapset-panel__info-row--artist .beatmapset-panel__main-link');
-            if (!shown) return true;
-
-            return /[^\x00-\x7f]/.test(shown.textContent ?? '');
-        }
-
         function showMoreButton(section) {
             const button = element('button', `show-more-link show-more-link--profile-page ${PREFIX}__more`);
             button.type = 'button';
@@ -1711,7 +2065,7 @@
                 icon.append(element('span', 'fas fa-angle-down'));
 
                 if (side === 'left') {
-                    label.append(icon, element('span', 'show-more-link__label-text', section.loading ? words().loading : words().showMore));
+                    label.append(icon, element('span', 'show-more-link__label-text', section.loading ? words().loading : osuText('common.buttons.show_more')));
                 } else {
                     label.append(icon);
                 }
@@ -2343,6 +2697,8 @@
             scopeQueued = false;
             placeScopes();
             guestMore.tick();
+            placeYears();
+            markYears();
             markGuest();
         });
     }).observe(document.documentElement, { childList: true, subtree: true });
@@ -2538,7 +2894,7 @@
             section(w.searchPage),
             box(toggle('search', w.searchFeature)),
             section(w.profilePage),
-            box(toggle('guestMore', w.guestMoreFeature), toggle('guest', w.guestFeature)),
+            box(toggle('guestMore', w.guestMoreFeature), toggle('guest', w.guestFeature), toggle('years', w.yearsFeature)),
         );
 
         const datePage = () => {
@@ -2808,6 +3164,15 @@
             else unmarkGuest();
             return;
         }
+        if (key === 'years') {
+            if (on) {
+                placeYears();
+                markYears();
+            } else {
+                removeYears();
+            }
+            return;
+        }
         if (key === 'preview') {
             paintStats(on ? pickerHover : null);
             return;
@@ -2818,6 +3183,8 @@
     async function boot() {
         placeOptionsButton();
         guestMore.tick();
+        placeYears();
+        markYears();
 
         if (busy || document.querySelector('.kai-panel, .kai-playcount')) return;
 
@@ -2843,6 +3210,7 @@
         stopPlaycount();
         removeScopes();
         unmarkGuest();
+        removeYears();
         guestMore.leave();
         document.querySelector('.kai-options-button')?.remove();
         closeOptions?.();
